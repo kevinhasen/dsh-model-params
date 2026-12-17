@@ -293,7 +293,7 @@ window.__ModuleLoader__.load({
 
     /* ---------- parameter rows (shared by the pane and the inline flyout) ---------- */
     function ParamRows(props) {
-      const { profile, entry, capEditable, formSnap, reasoning, efforts, busy, locked, saving,
+      const { capEditable, formSnap, reasoning, busy, locked, saving,
         explicitlyDisabled, toggleOn, selectedLevel, levelChoices, contextActive, inheritContext,
         actions, t, reportFailure, setSaving, msg, setMsg } = props;
       const disabled = busy || locked || saving;
