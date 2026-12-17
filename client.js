@@ -2,11 +2,11 @@ window.__ModuleLoader__.load({
   id: 'dsh-model-params',
   factory(require) {
     const React = require('react');
-    const { createPortal } = require('react-dom');
     const h = React.createElement;
-    const { useState, useLayoutEffect, useMemo, useRef, useSyncExternalStore, useCallback } = React;
+    const { useState, useMemo, useEffect, useRef, useSyncExternalStore } = React;
 
     const NS = 'dsh-model-params';
+    const PANE_KEY = 'dmp.params';
     const SETTINGS_ENTRY = 'llm-pi-ai';
     const LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
     const LEVEL_CHOICES = ['low', 'medium', 'high', 'xhigh', 'max'];
@@ -20,6 +20,7 @@ window.__ModuleLoader__.load({
 
     const zh = {
       'edit.aria': '编辑模型参数',
+      'pane.title': '模型参数',
       'panel.context': '上下文',
       'panel.contextDefault': '默认',
       'panel.thinking': '思考模式',
@@ -29,7 +30,6 @@ window.__ModuleLoader__.load({
       'panel.readonly': '当前配置不可写。',
       'panel.refused': '写入被拒绝：配置可能已被其他修改更新，请重试。',
       'panel.busy': '应用中…',
-      'panel.aria': '模型参数',
       'level.off': '关闭',
       'level.minimal': '极简',
       'level.low': '低',
@@ -40,6 +40,7 @@ window.__ModuleLoader__.load({
     };
     const en = {
       'edit.aria': 'Edit model parameters',
+      'pane.title': 'Model parameters',
       'panel.context': 'Context',
       'panel.contextDefault': 'Default',
       'panel.thinking': 'Thinking',
@@ -49,7 +50,6 @@ window.__ModuleLoader__.load({
       'panel.readonly': 'The configuration is not writable.',
       'panel.refused': 'Write refused: the config may have changed elsewhere; please retry.',
       'panel.busy': 'Applying…',
-      'panel.aria': 'Model parameters',
       'level.off': 'Off',
       'level.minimal': 'Minimal',
       'level.low': 'Low',
@@ -71,12 +71,6 @@ window.__ModuleLoader__.load({
       if (value % 1000000 === 0) return (value / 1000000) + 'M';
       if (value % 1000 === 0) return (value / 1000) + 'K';
       return String(value);
-    }
-    function levelsOf(entry) {
-      const efforts = entry && entry.reasoningEfforts;
-      if (efforts === false || efforts === undefined) return new Set();
-      if (!isRecord(efforts)) return new Set();
-      return new Set(LEVELS.filter(level => Object.prototype.hasOwnProperty.call(efforts, level)));
     }
     /** Merge needed levels into the existing wire map, preserving custom values. */
     function mergedEfforts(existing, needLevels, includeOff, offWire) {
@@ -109,9 +103,11 @@ window.__ModuleLoader__.load({
 .dmp-edit:hover,.dmp-edit:focus-visible{background:var(--dsw-alias-interactive-bg-hover,var(--dsw-alias-bg-layer-2));color:var(--dsw-alias-brand-primary);}
 .dmp-edit svg{width:12px;height:12px;}
 `;
-    const PANEL_CSS = LABEL_CSS + `
-.dmp-panel{box-sizing:border-box;position:fixed;z-index:1150;width:240px;max-height:min(380px,calc(100dvh - 24px));overflow-y:auto;padding:4px;border:0;border-radius:var(--dsw-radius-lg,12px);background:var(--dsw-menu-surface-fill,var(--dsw-alias-bg-overlay));backdrop-filter:var(--dsw-menu-backdrop-filter,none);color:var(--dsw-alias-label-primary);--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);box-shadow:var(--dsw-elevation-prominent,0 8px 24px rgba(0,0,0,.25));font-size:13px;line-height:20px;outline:none;}
-.dmp-panelTitle{margin:0;padding:6px 8px;font-size:11px;line-height:15px;font-weight:600;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary));overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+    /* Rows render inside host surfaces — the drilled model-menu pane, or the
+       inline flyout under a model row — so they contribute rows and copy only,
+       never their own surface, position, or backdrop. */
+    const ROWS_CSS = LABEL_CSS + `
+.dmp-pane{box-sizing:border-box;display:flex;flex-direction:column;gap:2px;min-width:0;font-size:13px;line-height:20px;color:var(--dsw-alias-label-primary);}
 .dmp-sectionLabel{margin:0;padding:6px 8px;font-size:11px;line-height:15px;font-weight:600;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary));}
 .dmp-divider{height:0.5px;margin:3px 8px;background:var(--dsw-alias-border-l2);}
 .dmp-row{box-sizing:border-box;display:flex;align-items:center;gap:6px;width:100%;min-height:34px;padding:6px 8px;border:none;border-radius:var(--dsw-radius-md,6px);background:transparent;color:inherit;font-size:13px;line-height:20px;font-family:inherit;text-align:left;cursor:pointer;outline:none;}
@@ -130,6 +126,7 @@ window.__ModuleLoader__.load({
 .dmp-row[aria-checked="true"] .dmp-switch .dmp-knob{left:16px;}
 .dmp-hint{margin:0;padding:4px 8px 6px;font-size:11px;line-height:16px;color:var(--dsw-alias-label-caption,var(--dsw-alias-label-secondary));}
 .dmp-error{margin:0;padding:4px 8px 6px;font-size:11px;line-height:16px;color:var(--dsw-alias-state-error-primary);}
+.dmp-flyout{box-sizing:border-box;display:flex;flex-direction:column;gap:2px;margin:4px 0 2px;padding:4px 0 2px;border-top:0.5px solid var(--dsw-alias-border-l2);border-bottom:0.5px solid var(--dsw-alias-border-l2);font-size:13px;line-height:20px;color:var(--dsw-alias-label-primary);}
 `;
 
     function PencilIcon() {
@@ -146,409 +143,418 @@ window.__ModuleLoader__.load({
         h('svg', { viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
           h('path', { d: 'M3 8.5l3.2 3.2L13 5' })));
     }
+    function ChevronIcon() {
+      return h('svg', {
+        viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.6,
+        strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true, style: { width: 12, height: 12 },
+      },
+        h('path', { d: 'M6 3.5L10.5 8 6 12.5' }),
+      );
+    }
     function Badge({ badge, resolveText }) {
       const tone = badge.tone === 'info' ? 'Info' : badge.tone === 'success' ? 'Success' : badge.tone === 'warning' ? 'Warning' : 'Neutral';
       return h('span', { className: 'dmp-badge dmp-badge' + tone }, resolveText(badge.text));
     }
 
-    /* ---------- flyout panel beside the model list ---------- */
-    function Panel({ providerId, model, directory, form, ownForm, t, anchorRect, onClose }) {
-      const state = useSyncExternalStore(fn => directory.store.subscribe(fn), () => directory.store.getSnapshot());
-      const formSnap = useSyncExternalStore(fn => form.subscribe(fn), () => form.getSnapshot());
-      const panelRef = useRef(null);
-      const [pos, setPos] = useState(null);
-      const [msg, setMsg] = useState(null);
-      const [saving, setSaving] = useState(false);
+    /* ---------- journaled write path ---------- */
+    /** Presence-aware snapshot of the plugin-managed fields. */
+    function fieldsSnapshot(entry) {
+      const source = isRecord(entry) ? entry : {};
+      return {
+        cwPresent: Object.prototype.hasOwnProperty.call(source, 'contextWindow'),
+        cw: source.contextWindow,
+        rePresent: Object.prototype.hasOwnProperty.call(source, 'reasoningEfforts'),
+        re: source.reasoningEfforts,
+        compatPresent: Object.prototype.hasOwnProperty.call(source, 'compat'),
+        compat: source.compat,
+      };
+    }
 
-      const current = state.current;
-      const isCurrent = current !== null && current.provider === providerId && current.model === model.id;
-      const catalogModel = useMemo(() => {
-        const group = state.groups.find(g => g.id === providerId);
-        return group && group.models.find(m => m.id === model.id);
-      }, [state.groups, providerId, model.id]);
-      const reasoning = catalogModel && catalogModel.reasoning;
-      const efforts = (reasoning && reasoning.efforts) || [];
-      const hasOff = efforts.some(e => e.id === 'off');
-      const busy = state.status === 'selecting';
+    /**
+     * One journaled model-config write: record original + intended values in the
+     * plugin's own settings namespace FIRST (the Host half rolls them back on
+     * uninstall), then apply the llm-pi-ai change.
+     * @returns {{ok: boolean, message?: string}}
+     */
+    async function applyModelWrite(deps, providerId, modelId, transform) {
+      const { form, ownForm, t } = deps;
+      // Read the freshest llm snapshot: consecutive writes in one action
+      // (role fix + level declaration) must not clobber each other.
+      const liveSnap = form.getSnapshot();
+      const liveProviders = liveSnap.value && liveSnap.value.providers;
+      const liveProfile = isRecord(liveProviders) ? liveProviders[providerId] : undefined;
+      const liveEditable = liveSnap.status === 'ready' && liveSnap.writable && isRecord(liveProfile);
+      if (!liveEditable) return { ok: false, message: liveSnap.writable ? t('panel.noProvider') : t('panel.readonly') };
+      const ownSnap = ownForm.getSnapshot();
+      if (ownSnap.status !== 'ready' || !ownSnap.writable) return { ok: false, message: t('panel.readonly') };
+      const existingModels = Array.isArray(liveProfile.models) ? liveProfile.models : [];
+      const raw = existingModels.find(m => isRecord(m) && m.id === modelId);
+      const next = transform(isRecord(raw) ? { ...raw } : { id: modelId });
+      const journal = (ownSnap.value && isRecord(ownSnap.value.journal)) ? ownSnap.value.journal : {};
+      const key = providerId + '/' + modelId;
+      let record = null;
+      try { record = journal[key] !== undefined ? JSON.parse(journal[key]) : null; } catch { record = null; }
+      if (!isRecord(record) || !isRecord(record.orig)) {
+        record = { entryPresent: isRecord(raw), orig: fieldsSnapshot(raw), wrote: null };
+      }
+      record.wrote = fieldsSnapshot(next);
+      try {
+        const journaled = await ownForm.mutate(
+          [{ op: 'set', path: ['journal', key], value: JSON.stringify(record) }],
+          ownSnap.revision,
+        );
+        if (!journaled) return { ok: false, message: t('panel.refused') };
+        let found = false;
+        const nextModels = existingModels.map(m => {
+          if (isRecord(m) && m.id === modelId) { found = true; return next; }
+          return m;
+        });
+        if (!found) nextModels.push(next);
+        const accepted = await form.mutate(
+          [{ op: 'set', path: ['providers', providerId, 'models'], value: JSON.parse(JSON.stringify(nextModels)) }],
+          liveSnap.revision,
+        );
+        if (!accepted) return { ok: false, message: t('panel.refused') };
+        return { ok: true };
+      } catch (error) {
+        return { ok: false, message: error instanceof Error ? error.message : String(error) };
+      }
+    }
 
-      const providers = formSnap.value && formSnap.value.providers;
-      const profile = isRecord(providers) ? providers[providerId] : undefined;
-      const capEditable = formSnap.status === 'ready' && formSnap.writable && isRecord(profile);
-      const entry = capEditable && Array.isArray(profile.models)
-        ? profile.models.find(m => isRecord(m) && m.id === model.id)
-        : undefined;
-      const explicitlyDisabled = entry !== undefined && entry.reasoningEfforts === false;
+    /**
+     * pi-ai sends the system prompt as `developer` for reasoning models on
+     * endpoints outside its non-standard table (e.g. Bailian), which those
+     * endpoints reject with a 400. Thinking writes are safe on table-listed
+     * endpoints, or once the model config explicitly fixed the role.
+     */
+    const SAFE_BASEURL = /api\.z\.ai|open\.bigmodel\.cn|deepseek\.com|api\.moonshot\.|api\.together\.(ai|xyz)|api\.x\.ai|chutes\.ai|integrate\.api\.nvidia\.com|cerebras\.ai|opencode\.ai|api\.cloudflare\.com|gateway\.ai\.cloudflare\.com|api\.ant-ling\.com/i;
+    const SAFE_PROVIDERS = ['zai', 'zai-coding-cn', 'deepseek', 'moonshotai', 'moonshotai-cn', 'together', 'xai', 'nvidia', 'cerebras', 'opencode', 'cloudflare-workers-ai', 'cloudflare-ai-gateway', 'ant-ling'];
 
-      // pi-ai sends the system prompt as `developer` for reasoning models on
-      // endpoints outside its non-standard table (e.g. Bailian), which those
-      // endpoints reject with a 400. Thinking writes are only offered on
-      // table-listed endpoints or when the user explicitly fixed the role.
-      const SAFE_BASEURL = /api\.z\.ai|open\.bigmodel\.cn|deepseek\.com|api\.moonshot\.|api\.together\.(ai|xyz)|api\.x\.ai|chutes\.ai|integrate\.api\.nvidia\.com|cerebras\.ai|opencode\.ai|api\.cloudflare\.com|gateway\.ai\.cloudflare\.com|api\.ant-ling\.com/i;
-      const SAFE_PROVIDERS = ['zai', 'zai-coding-cn', 'deepseek', 'moonshotai', 'moonshotai-cn', 'together', 'xai', 'nvidia', 'cerebras', 'opencode', 'cloudflare-workers-ai', 'cloudflare-ai-gateway', 'ant-ling'];
+    function roleSafe(providerId, profile, entry) {
       const baseUrl = profile && typeof profile.baseURL === 'string' ? profile.baseURL : '';
-      const roleSafe = SAFE_PROVIDERS.includes(providerId)
+      return SAFE_PROVIDERS.includes(providerId)
         || SAFE_BASEURL.test(baseUrl)
         || (entry !== undefined && isRecord(entry.compat) && entry.compat.supportsDeveloperRole === false);
-      // Bailian/DashScope: off must ship `none` (maps to enable_thinking=false);
-      // canonical low/medium/high/xhigh/max are native or server-mapped values.
-      const isBailian = /aliyuncs\.com|dashscope/i.test(baseUrl);
+    }
+    /** Bailian/DashScope: off must ship `none` (maps to enable_thinking=false). */
+    function bailianOffWire(profile) {
+      const baseUrl = profile && typeof profile.baseURL === 'string' ? profile.baseURL : '';
+      return /aliyuncs\.com|dashscope/i.test(baseUrl) ? 'none' : null;
+    }
 
-      const displayedEffort = isCurrent
-        ? (current.reasoningEffort ?? (reasoning && reasoning.defaultEffort))
-        : (reasoning && reasoning.defaultEffort);
-      const toggleOn = reasoning !== undefined ? displayedEffort !== 'off' : false;
-      const selectedLevel = reasoning !== undefined
-        ? (displayedEffort !== undefined && displayedEffort !== 'off' ? displayedEffort : 'high')
-        : 'high';
-      const levelChoices = useMemo(() => {
-        const extra = efforts.map(e => e.id).filter(id => id !== 'off' && !LEVEL_CHOICES.includes(id));
-        return LEVEL_CHOICES.concat(extra);
-      }, [efforts]);
-      const contextActive = positiveInteger(entry && entry.contextWindow);
-      const inheritContext = positiveInteger(profile && profile.defaultContextWindow) ?? DEFAULT_CONTEXT_WINDOW;
-
-      /* Position beside the clicked row; guards keep the host menu open while
-         focus/clicks land in this body-portaled panel. */
-      useLayoutEffect(() => {
-        const el = panelRef.current;
-        if (el === null) return;
-        const guardClick = (event) => {
-          if (panelRef.current !== null && panelRef.current.contains(event.target)) event.stopPropagation();
-        };
-        const guardFocus = (event) => {
-          if (panelRef.current !== null && event.relatedTarget instanceof Node && panelRef.current.contains(event.relatedTarget)) {
-            event.stopPropagation();
-          }
-        };
-        const outside = (event) => {
-          if (panelRef.current !== null && !panelRef.current.contains(event.target)) onClose();
-        };
-        document.addEventListener('mousedown', guardClick, true);
-        document.addEventListener('focusout', guardFocus, true);
-        document.addEventListener('mousedown', outside);
-        const w = el.offsetWidth;
-        const hh = el.offsetHeight;
-        const vw = window.innerWidth;
-        const vh = window.innerHeight;
-        let left = anchorRect.right + 6;
-        if (left + w > vw - 8) left = Math.max(8, anchorRect.left - w - 6);
-        const top = Math.min(Math.max(8, anchorRect.top - 4), Math.max(8, vh - hh - 8));
-        setPos({ left, top });
-        const first = el.querySelector('button:not([disabled])');
-        if (first !== null) first.focus();
-        return () => {
-          document.removeEventListener('mousedown', guardClick, true);
-          document.removeEventListener('focusout', guardFocus, true);
-          document.removeEventListener('mousedown', outside);
-        };
-      }, [anchorRect, onClose]);
-
-      function fail(text) { setMsg({ kind: 'error', text }); }
-
-      /** Presence-aware snapshot of the plugin-managed fields. */
-      function fieldsSnapshot(entry) {
-        const source = isRecord(entry) ? entry : {};
-        return {
-          cwPresent: Object.prototype.hasOwnProperty.call(source, 'contextWindow'),
-          cw: source.contextWindow,
-          rePresent: Object.prototype.hasOwnProperty.call(source, 'reasoningEfforts'),
-          re: source.reasoningEfforts,
-          compatPresent: Object.prototype.hasOwnProperty.call(source, 'compat'),
-          compat: source.compat,
-        };
+    /** Declare the needed levels in the model config (idempotent). */
+    async function ensureLevels(deps, providerId, modelId, profile, needLevels, includeOff) {
+      const { form, t } = deps;
+      const live = form.getSnapshot();
+      const liveProviders = live.value && live.value.providers;
+      const liveProfile = isRecord(liveProviders) ? liveProviders[providerId] : undefined;
+      if (live.status !== 'ready' || !live.writable || !isRecord(liveProfile)) {
+        return { ok: false, message: live.writable ? t('panel.noProvider') : t('panel.readonly') };
       }
+      const liveEntry = Array.isArray(liveProfile.models)
+        ? liveProfile.models.find(m => isRecord(m) && m.id === modelId)
+        : undefined;
+      const existing = liveEntry && liveEntry.reasoningEfforts;
+      const merged = mergedEfforts(existing, needLevels, includeOff, bailianOffWire(liveProfile));
+      if (existing !== false && isRecord(existing) && sameWire(merged, existing)) return { ok: true };
+      return applyModelWrite(deps, providerId, modelId, next => {
+        next.reasoningEfforts = merged;
+        return next;
+      });
+    }
 
-      /**
-       * One journaled model-config write: record original + intended values in
-       * the plugin's own settings namespace FIRST (the Host half rolls them
-       * back on uninstall), then apply the llm-pi-ai change.
-       */
-      async function applyModelWrite(transform) {
-        // Keep focus on the panel container: the write disables the rows, and
-        // a focused row that becomes disabled drops focus to body, which the
-        // host menu's blur guard reads as "leave" and closes the whole menu.
-        if (panelRef.current !== null) panelRef.current.focus();
-        // Read the freshest llm snapshot: consecutive writes in one action
-        // (role fix + level declaration) must not clobber each other.
-        const liveSnap = form.getSnapshot();
-        const liveProviders = liveSnap.value && liveSnap.value.providers;
-        const liveProfile = isRecord(liveProviders) ? liveProviders[providerId] : undefined;
-        const liveEditable = liveSnap.status === 'ready' && liveSnap.writable && isRecord(liveProfile);
-        if (!liveEditable) { fail(liveSnap.writable ? t('panel.noProvider') : t('panel.readonly')); return false; }
-        const ownSnap = ownForm.getSnapshot();
-        if (ownSnap.status !== 'ready' || !ownSnap.writable) { fail(t('panel.readonly')); return false; }
-        const existingModels = Array.isArray(liveProfile.models) ? liveProfile.models : [];
-        const raw = existingModels.find(m => isRecord(m) && m.id === model.id);
-        const next = transform(isRecord(raw) ? { ...raw } : { id: model.id });
-        const journal = (ownSnap.value && isRecord(ownSnap.value.journal)) ? ownSnap.value.journal : {};
-        const key = providerId + '/' + model.id;
-        let record = null;
-        try { record = journal[key] !== undefined ? JSON.parse(journal[key]) : null; } catch { record = null; }
-        if (!isRecord(record) || !isRecord(record.orig)) {
-          record = { entryPresent: isRecord(raw), orig: fieldsSnapshot(raw), wrote: null };
-        }
-        record.wrote = fieldsSnapshot(next);
-        setSaving(true);
-        setMsg(null);
-        try {
-          const journaled = await ownForm.mutate(
-            [{ op: 'set', path: ['journal', key], value: JSON.stringify(record) }],
-            ownSnap.revision,
-          );
-          if (!journaled) { fail(t('panel.refused')); return false; }
-          let found = false;
-          const nextModels = existingModels.map(m => {
-            if (isRecord(m) && m.id === model.id) { found = true; return next; }
-            return m;
-          });
-          if (!found) nextModels.push(next);
-          const accepted = await form.mutate(
-            [{ op: 'set', path: ['providers', providerId, 'models'], value: JSON.parse(JSON.stringify(nextModels)) }],
-            liveSnap.revision,
-          );
-          if (!accepted) { fail(t('panel.refused')); return false; }
-          return true;
-        } catch (error) {
-          fail(error instanceof Error ? error.message : String(error));
-          return false;
-        } finally {
-          setSaving(false);
-        }
-      }
+    async function ensureRoleSafe(deps, providerId, modelId, profile, entry) {
+      if (roleSafe(providerId, profile, entry)) return { ok: true };
+      return applyModelWrite(deps, providerId, modelId, next => {
+        next.compat = { ...(isRecord(next.compat) ? next.compat : {}), supportsDeveloperRole: false };
+        return next;
+      });
+    }
 
-      async function chooseContext(value) {
-        await applyModelWrite(next => {
-          delete next.contextWindow;
-          if (value !== null) next.contextWindow = value;
-          return next;
-        });
-      }
+    /** Map a directory.select outcome to the action result shape. */
+    function selectOutcome(result, t) {
+      if (result === undefined) return { ok: false, message: t('panel.noProvider') };
+      if (result.ok) return { ok: true };
+      return { ok: false, message: result.error ? result.error.message : '' };
+    }
 
-      async function selectEffort(effort) {
-        if (panelRef.current !== null) panelRef.current.focus();
-        setMsg(null);
-        try {
-          const result = await directory.select({ provider: providerId, model: model.id, reasoningEffort: effort });
-          if (!result.ok) fail(result.error.message);
-        } catch (error) {
-          fail(error instanceof Error ? error.message : String(error));
-        }
+    /**
+     * Submit through the shared session directory. Addressed subagent sessions
+     * throw inside `select` (modelSelectable), so the failure is caught here and
+     * surfaced as an ordinary panel message instead of breaking the render.
+     */
+    async function selectInDirectory(directory, selection) {
+      try {
+        return await directory.select(selection);
+      } catch (error) {
+        return { ok: false, message: error instanceof Error ? error.message : String(error) };
       }
+    }
 
-      /** Ensure the config declares the given levels; returns false on write failure. */
-      async function ensureLevels(needLevels, includeOff) {
-        const live = form.getSnapshot();
-        const liveProviders = live.value && live.value.providers;
-        const liveProfile = isRecord(liveProviders) ? liveProviders[providerId] : undefined;
-        if (live.status !== 'ready' || !live.writable || !isRecord(liveProfile)) {
-          fail(live.writable ? t('panel.noProvider') : t('panel.readonly'));
-          return false;
-        }
-        const liveEntry = Array.isArray(liveProfile.models)
-          ? liveProfile.models.find(m => isRecord(m) && m.id === model.id)
-          : undefined;
-        const existing = liveEntry && liveEntry.reasoningEfforts;
-        const merged = mergedEfforts(existing, needLevels, includeOff, isBailian ? 'none' : null);
-        if (existing !== false && isRecord(existing) && sameWire(merged, existing)) return true;
-        return applyModelWrite(next => { next.reasoningEfforts = merged; return next; });
-      }
-
-      /**
-       * Endpoints outside pi-ai's non-standard table reject the developer role
-       * pi-ai uses for reasoning models. Fix it in the model config before any
-       * thinking write — automatically, no manual setup.
-       */
-      async function ensureRoleSafe() {
-        if (roleSafe) return true;
-        return applyModelWrite(next => {
-          next.compat = { ...(isRecord(next.compat) ? next.compat : {}), supportsDeveloperRole: false };
-          return next;
-        });
-      }
-
-      async function turnOn() {
-        if (!await ensureRoleSafe()) return;
-        const target = LEVEL_CHOICES.includes(selectedLevel) ? selectedLevel : 'high';
-        if (reasoning === undefined || explicitlyDisabled) {
-          const ok = await ensureLevels(new Set(LEVEL_CHOICES), true);
-          if (!ok) return;
-        } else if (!efforts.some(e => e.id === target)) {
-          const ok = await ensureLevels(new Set([target]), true);
-          if (!ok) return;
-        }
-        await selectEffort(target);
-      }
-      async function turnOff() {
-        if (!await ensureRoleSafe()) return;
-        if (reasoning !== undefined) {
-          if (!hasOff) {
-            const ok = await ensureLevels(new Set(), true);
-            if (!ok) return;
-          }
-          await selectEffort('off');
-          return;
-        }
-        await applyModelWrite(next => { next.reasoningEfforts = false; return next; });
-      }
-      async function chooseLevel(level) {
-        if (!await ensureRoleSafe()) return;
-        if (reasoning === undefined || explicitlyDisabled || !efforts.some(e => e.id === level)) {
-          const ok = await ensureLevels(new Set([level]), true);
-          if (!ok) return;
-        }
-        await selectEffort(level);
-      }
-
-      function onPanelKeyDown(event) {
-        event.stopPropagation();
-        if (event.key === 'Escape') { event.preventDefault(); onClose(); return; }
-        const el = panelRef.current;
-        if (el === null) return;
-        const rows = Array.from(el.querySelectorAll('button:not([disabled])'));
-        if (event.key === 'Tab') {
-          event.preventDefault();
-          if (rows.length === 0) return;
-          const at = rows.indexOf(document.activeElement);
-          const next = event.shiftKey
-            ? (at <= 0 ? rows.length - 1 : at - 1)
-            : (at === -1 || at === rows.length - 1 ? 0 : at + 1);
-          rows[next].focus();
-          return;
-        }
-        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-          event.preventDefault();
-          if (rows.length === 0) return;
-          const at = rows.indexOf(document.activeElement);
-          const next = event.key === 'ArrowDown'
-            ? (at === -1 ? 0 : (at + 1) % rows.length)
-            : (at <= 0 ? rows.length - 1 : at - 1);
-          rows[next].focus();
-        }
-      }
-
+    /* ---------- parameter rows (shared by the pane and the inline flyout) ---------- */
+    function ParamRows(props) {
+      const { profile, entry, capEditable, formSnap, reasoning, efforts, busy, locked, saving,
+        explicitlyDisabled, toggleOn, selectedLevel, levelChoices, contextActive, inheritContext,
+        actions, t, reportFailure, setSaving, msg, setMsg } = props;
+      const disabled = busy || locked || saving;
       const contextRows = CONTEXT_PRESETS.map(preset => ({ key: String(preset.value), label: preset.label, value: preset.value }));
       if (contextActive !== undefined && !CONTEXT_PRESETS.some(p => p.value === contextActive)) {
         contextRows.push({ key: 'custom', label: formatCapacity(contextActive), value: contextActive });
       }
-
-      return createPortal(
-        h('div', {
-          className: 'dmp-panel',
-          role: 'menu',
-          'aria-label': t('panel.aria'),
-          ref: panelRef,
-          tabIndex: -1,
-          style: pos === null
-            ? { left: anchorRect.right + 6, top: anchorRect.top, visibility: 'hidden' }
-            : { left: pos.left, top: pos.top },
-          onKeyDown: onPanelKeyDown,
-          // The panel's React parent is the host model row button; without
-          // this, every panel click bubbles into the row's onClick and the
-          // host treats it as a model selection, closing the whole menu.
-          onClick: (event) => { event.stopPropagation(); },
+      const run = async (thunk) => {
+        setMsg(null);
+        setSaving(true);
+        try {
+          const outcome = await thunk();
+          if (outcome && outcome.ok === false && outcome.message) {
+            setMsg(outcome.message);
+            if (reportFailure !== undefined) reportFailure(outcome.message);
+          }
+        } finally {
+          setSaving(false);
+        }
+      };
+      return h(React.Fragment, null,
+        h('p', { className: 'dmp-sectionLabel' }, t('panel.context')),
+        h('button', {
+          type: 'button', role: 'menuitemradio', 'aria-checked': contextActive === undefined,
+          className: 'dmp-row', disabled: disabled,
+          onClick: () => { void run(() => actions.chooseContext(null)); },
         },
-          h('style', null, PANEL_CSS),
-          h('p', { className: 'dmp-panelTitle' }, (catalogModel ? catalogModel.name : model.name) + ' · ' + providerId),
-          h('p', { className: 'dmp-sectionLabel' }, t('panel.context')),
-          h('button', {
-            type: 'button', role: 'menuitemradio', 'aria-checked': contextActive === undefined,
-            className: 'dmp-row', disabled: saving || busy,
-            onClick: () => { void chooseContext(null); },
-          },
-            contextActive === undefined ? h(CheckIcon) : h('span', { className: 'dmp-checkEmpty' }),
-            h('span', { className: 'dmp-rowLabel' }, t('panel.contextDefault')),
-            h('span', { className: 'dmp-rowHint' }, formatCapacity(inheritContext)),
-          ),
-          contextRows.map(row => h('button', {
-            key: row.key,
-            type: 'button', role: 'menuitemradio', 'aria-checked': contextActive === row.value,
-            className: 'dmp-row', disabled: saving || busy,
-            onClick: () => { void chooseContext(row.value); },
-          },
-            contextActive === row.value ? h(CheckIcon) : h('span', { className: 'dmp-checkEmpty' }),
-            h('span', { className: 'dmp-rowLabel' }, row.label),
-          )),
-          !capEditable ? h('p', { className: 'dmp-hint' }, formSnap.writable ? t('panel.noProvider') : t('panel.readonly')) : null,
-          h('div', { className: 'dmp-divider' }),
-          h('p', { className: 'dmp-sectionLabel' }, t('panel.thinking')),
-          h('button', {
-            type: 'button', role: 'switch', 'aria-checked': toggleOn,
-            className: 'dmp-row', disabled: saving || busy,
-            onClick: () => { void (toggleOn ? turnOff() : turnOn()); },
-          },
-            h('span', { className: 'dmp-rowLabel' }, t('panel.thinkingSwitch')),
-            h('span', { className: 'dmp-switch', 'aria-hidden': true, tabIndex: -1 }, h('span', { className: 'dmp-knob' })),
-          ),
-          toggleOn ? levelChoices.map(level => h('button', {
-            key: level,
-            type: 'button', role: 'menuitemradio', 'aria-checked': selectedLevel === level,
-            className: 'dmp-row', disabled: saving || busy,
-            onClick: () => { void chooseLevel(level); },
-          },
-            selectedLevel === level ? h(CheckIcon) : h('span', { className: 'dmp-checkEmpty' }),
-            h('span', { className: 'dmp-rowLabel' }, t('level.' + level)),
-            h('span', { className: 'dmp-rowHint' }, level),
-          )) : null,
-          reasoning === undefined && capEditable && !explicitlyDisabled
-            ? h('p', { className: 'dmp-hint' }, t('panel.willDeclare'))
-            : null,
-          busy || saving ? h('p', { className: 'dmp-hint' }, t('panel.busy')) : null,
-          msg === null ? null : h('p', { className: 'dmp-error', role: 'alert' }, msg.text),
+          contextActive === undefined ? h(CheckIcon) : h('span', { className: 'dmp-checkEmpty' }),
+          h('span', { className: 'dmp-rowLabel' }, t('panel.contextDefault')),
+          h('span', { className: 'dmp-rowHint' }, formatCapacity(inheritContext)),
         ),
-        document.body,
+        contextRows.map(row => h('button', {
+          key: row.key,
+          type: 'button', role: 'menuitemradio', 'aria-checked': contextActive === row.value,
+          className: 'dmp-row', disabled: disabled,
+          onClick: () => { void run(() => actions.chooseContext(row.value)); },
+        },
+          contextActive === row.value ? h(CheckIcon) : h('span', { className: 'dmp-checkEmpty' }),
+          h('span', { className: 'dmp-rowLabel' }, row.label),
+        )),
+        !capEditable ? h('p', { className: 'dmp-hint' }, formSnap.writable ? t('panel.noProvider') : t('panel.readonly')) : null,
+        h('div', { className: 'dmp-divider' }),
+        h('p', { className: 'dmp-sectionLabel' }, t('panel.thinking')),
+        h('button', {
+          type: 'button', role: 'switch', 'aria-checked': toggleOn,
+          className: 'dmp-row', disabled: disabled,
+          onClick: () => { void run(() => (toggleOn ? actions.turnOff() : actions.turnOn())); },
+        },
+          h('span', { className: 'dmp-rowLabel' }, t('panel.thinkingSwitch')),
+          h('span', { className: 'dmp-switch', 'aria-hidden': true, tabIndex: -1 }, h('span', { className: 'dmp-knob' })),
+        ),
+        toggleOn ? levelChoices.map(level => h('button', {
+          key: level,
+          type: 'button', role: 'menuitemradio', 'aria-checked': selectedLevel === level,
+          className: 'dmp-row', disabled: disabled,
+          onClick: () => { void run(() => actions.chooseLevel(level)); },
+        },
+          selectedLevel === level ? h(CheckIcon) : h('span', { className: 'dmp-checkEmpty' }),
+          h('span', { className: 'dmp-rowLabel' }, t('level.' + level)),
+          h('span', { className: 'dmp-rowHint' }, level),
+        )) : null,
+        reasoning === undefined && capEditable && !explicitlyDisabled
+          ? h('p', { className: 'dmp-hint' }, t('panel.willDeclare'))
+          : null,
+        disabled ? h('p', { className: 'dmp-hint' }, t('panel.busy')) : null,
+        msg === null ? null : h('p', { className: 'dmp-error', role: 'alert' }, msg),
       );
     }
 
-    /* ---------- model label with per-row edit affordance ---------- */
-    function ModelLabel({ provider, model, placement, t, directory, form, ownForm, resolveText }) {
+    /* ---------- root-menu entry opening the drilled pane for the current model ---------- */
+    function ModelParamsOption(props) {
+      const { directory, locked, openPane, t } = props;
+      // The pane edits the session's CURRENT model — say so on the row.
+      const current = useSyncExternalStore(fn => directory.store.subscribe(fn), () => directory.store.getSnapshot()).current;
+      return h('button', {
+        type: 'button',
+        role: 'menuitem',
+        className: 'dmp-row',
+        disabled: locked,
+        'data-model-menu-pane': PANE_KEY,
+        onClick: () => { openPane({ key: PANE_KEY, title: t('pane.title') }); },
+      },
+        h('span', { className: 'dmp-edit', 'aria-hidden': true }, h(PencilIcon)),
+        h('span', { className: 'dmp-rowLabel' }, t('pane.title')),
+        h('span', { className: 'dmp-rowHint', 'aria-hidden': true },
+          current === null ? '' : current.model, '\u00A0', h(ChevronIcon)),
+      );
+    }
+
+    /* ---------- per-model derived state (pane and pencil share it) ---------- */
+    function useParamsModel(directory, form, providerId, modelId) {
+      const state = useSyncExternalStore(fn => directory.store.subscribe(fn), () => directory.store.getSnapshot());
+      const formSnap = useSyncExternalStore(fn => form.subscribe(fn), () => form.getSnapshot());
+      const current = state.current;
+      const isCurrent = current !== null && current.provider === providerId && current.model === modelId;
+      const catalogModel = useMemo(() => {
+        const group = state.groups.find(g => g.id === providerId);
+        return group && group.models.find(m => m.id === modelId);
+      }, [state.groups, providerId, modelId]);
+      const reasoning = catalogModel && catalogModel.reasoning;
+      const efforts = (reasoning && reasoning.efforts) || [];
+      const providers = formSnap.value && formSnap.value.providers;
+      const profile = isRecord(providers) ? providers[providerId] : undefined;
+      const capEditable = formSnap.status === 'ready' && formSnap.writable && isRecord(profile);
+      const entry = capEditable && Array.isArray(profile.models)
+        ? profile.models.find(m => isRecord(m) && m.id === modelId)
+        : undefined;
+      const displayedEffort = isCurrent
+        ? (current.reasoningEffort ?? (reasoning && reasoning.defaultEffort))
+        : (reasoning && reasoning.defaultEffort);
+      const levelChoices = useMemo(() => {
+        const extra = efforts.map(e => e.id).filter(id => id !== 'off' && !LEVEL_CHOICES.includes(id));
+        return LEVEL_CHOICES.concat(extra);
+      }, [efforts]);
+      return {
+        busy: state.status === 'selecting',
+        formSnap, profile, entry, capEditable, reasoning, efforts,
+        explicitlyDisabled: entry !== undefined && entry.reasoningEfforts === false,
+        hasOff: efforts.some(e => e.id === 'off'),
+        toggleOn: reasoning !== undefined ? displayedEffort !== 'off' : false,
+        selectedLevel: reasoning !== undefined
+          ? (displayedEffort !== undefined && displayedEffort !== 'off' ? displayedEffort : 'high')
+          : 'high',
+        levelChoices,
+        contextActive: positiveInteger(entry && entry.contextWindow),
+        inheritContext: positiveInteger(profile && profile.defaultContextWindow) ?? DEFAULT_CONTEXT_WINDOW,
+      };
+    }
+
+    /** The four panel actions over one model's config + the shared selection verb. */
+    function buildActions(model, deps, select, providerId, modelId) {
+      const { form, ownForm, t } = deps;
+      return {
+        chooseContext(value) {
+          return applyModelWrite(deps, providerId, modelId, next => {
+            delete next.contextWindow;
+            if (value !== null) next.contextWindow = value;
+            return next;
+          });
+        },
+        async chooseLevel(level) {
+          const safe = await ensureRoleSafe(deps, providerId, modelId, model.profile, model.entry);
+          if (!safe.ok) return safe;
+          if (model.reasoning === undefined || model.explicitlyDisabled || !model.efforts.some(e => e.id === level)) {
+            const declared = await ensureLevels(deps, providerId, modelId, model.profile, new Set([level]), true);
+            if (!declared.ok) return declared;
+          }
+          return selectOutcome(await select({ provider: providerId, model: modelId, reasoningEffort: level }), t);
+        },
+        async turnOn() {
+          const safe = await ensureRoleSafe(deps, providerId, modelId, model.profile, model.entry);
+          if (!safe.ok) return safe;
+          const target = LEVEL_CHOICES.includes(model.selectedLevel) ? model.selectedLevel : 'high';
+          if (model.reasoning === undefined || model.explicitlyDisabled) {
+            const declared = await ensureLevels(deps, providerId, modelId, model.profile, new Set(LEVEL_CHOICES), true);
+            if (!declared.ok) return declared;
+          } else if (!model.efforts.some(e => e.id === target)) {
+            const declared = await ensureLevels(deps, providerId, modelId, model.profile, new Set([target]), true);
+            if (!declared.ok) return declared;
+          }
+          return selectOutcome(await select({ provider: providerId, model: modelId, reasoningEffort: target }), t);
+        },
+        async turnOff() {
+          const safe = await ensureRoleSafe(deps, providerId, modelId, model.profile, model.entry);
+          if (!safe.ok) return safe;
+          if (model.reasoning !== undefined) {
+            if (!model.hasOff) {
+              const declared = await ensureLevels(deps, providerId, modelId, model.profile, new Set(), true);
+              if (!declared.ok) return declared;
+            }
+            return selectOutcome(await select({ provider: providerId, model: modelId, reasoningEffort: 'off' }), t);
+          }
+          return applyModelWrite(deps, providerId, modelId, next => {
+            next.reasoningEfforts = false;
+            return next;
+          });
+        },
+      };
+    }
+
+    /* ---------- drilled pane body (host menu detail pane, current model) ---------- */
+    function ParamsPane(props) {
+      const { directory, form, ownForm, t, locked, reportFailure, select } = props;
+      const [saving, setSaving] = useState(false);
+      const [msg, setMsg] = useState(null);
+      const state = useSyncExternalStore(fn => directory.store.subscribe(fn), () => directory.store.getSnapshot());
+      const current = state.current;
+      // Hooks first, unconditionally: the pane can mount before the catalog
+      // resolves, so `current` may still be null on an early render.
+      const scoped = useParamsModel(directory, form, current?.provider ?? '', current?.model ?? '');
+      const actions = buildActions(scoped, { form, ownForm, t }, select, current?.provider ?? '', current?.model ?? '');
+      if (current === null) return null;
+      return h('div', { className: 'dmp-pane', role: 'group', 'aria-label': t('pane.title') },
+        h('style', null, ROWS_CSS),
+        h(ParamRows, Object.assign({}, scoped, {
+          actions, t, locked, saving, setSaving, msg, setMsg, reportFailure,
+          busy: scoped.busy,
+        })),
+      );
+    }
+
+    /* ---------- model label: name + badge + per-row pencil with inline flyout ---------- */
+    function ModelLabel(props) {
+      const { provider, model, placement, directory, form, ownForm, t, select, resolveText } = props;
       const [open, setOpen] = useState(false);
-      const [rect, setRect] = useState(null);
-      const editRef = useRef(null);
+      const [saving, setSaving] = useState(false);
+      const [msg, setMsg] = useState(null);
+      const headRef = useRef(null);
       const showEdit = placement === 'option';
+
+      const params = useParamsModel(directory, form, provider.id, model.id);
+      const actions = buildActions(params, { form, ownForm, t }, select, provider.id, model.id);
+      const busy = params.busy;
+
+      // The flyout lives inside the host menu subtree, so the host owns outside
+      // click and Escape; this panel only manages its own collapse.
+      useEffect(() => {
+        if (!open || headRef.current === null) return;
+        const first = headRef.current.querySelector('button:not([disabled])');
+        (first !== null ? first : headRef.current).focus();
+      }, [open]);
+
       const name = h('span', { className: 'dmp-name' }, model.name);
       const badge = model.badge === undefined ? null : h(Badge, { badge: model.badge, resolveText });
-      // Stable identity: the panel's positioning/guard effect must not re-run
-      // (and steal focus) on unrelated menu re-renders. Restore focus to the
-      // edit affordance first so the host menu's blur guard keeps it open.
-      const close = useCallback(() => {
-        if (editRef.current !== null) editRef.current.focus();
-        setOpen(false);
-      }, []);
       return h(React.Fragment, null,
-        h('style', null, LABEL_CSS),
+        h('style', null, ROWS_CSS),
         h('span', { className: 'dmp-label' },
           placement === 'trigger' ? [badge, name] : [name, badge],
           showEdit ? h('span', {
-            ref: editRef,
             role: 'button',
             tabIndex: 0,
             className: 'dmp-edit',
             'aria-label': t('edit.aria'),
-            onClick: (event) => {
-              event.stopPropagation();
-              if (editRef.current !== null) setRect(editRef.current.getBoundingClientRect());
-              setOpen(true);
-            },
+            'aria-expanded': open,
+            onClick: (event) => { event.stopPropagation(); setOpen(v => !v); },
             onKeyDown: (event) => {
               if (event.key === 'Enter' || event.key === ' ') {
                 event.preventDefault();
                 event.stopPropagation();
-                if (editRef.current !== null) setRect(editRef.current.getBoundingClientRect());
-                setOpen(true);
+                setOpen(v => !v);
               }
             },
           }, h(PencilIcon)) : null,
         ),
-        open && rect !== null ? h(Panel, {
-          providerId: provider.id,
-          model,
-          directory,
-          form,
-          ownForm,
-          t,
-          anchorRect: rect,
-          onClose: close,
-        }) : null,
+        open ? h('div', {
+          ref: headRef,
+          className: 'dmp-flyout',
+          role: 'group',
+          'aria-label': t('pane.title'),
+          tabIndex: -1,
+          onClick: (event) => { event.stopPropagation(); },
+          onKeyDown: (event) => {
+            event.stopPropagation();
+            if (event.key === 'Escape') { event.preventDefault(); setOpen(false); }
+          },
+        },
+          h(ParamRows, Object.assign({}, params, {
+            actions, t, locked: false, saving, setSaving, msg, setMsg,
+            busy,
+          })),
+        ) : null,
       );
     }
 
@@ -556,16 +562,53 @@ window.__ModuleLoader__.load({
       inject: ['slots', 'locale', 'configForms', 'modelDirectories'],
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'dsh-model-params: dictionaries');
-        ctx.slots.inject('conversation.input.model.label', () => ctx.slots.register({
-          name: 'conversation.input.model.label',
-          locale: NS,
-          inject: sessionId => ({
-            directory: ctx.modelDirectories.directoryFor(sessionId),
+        // Same reference the framework hands registered components as `t`.
+        const t = ctx.locale.bind(NS);
+
+        // Root-menu entry drilling into the pane surface. `slots.inject` defers
+        // registration until the owner declares each key, so hosts without the
+        // pane seat (before DSH 0.3.0-rc.1) simply never run these callbacks and
+        // keep only the per-row pencil below.
+        ctx.slots.inject('conversation.input.model.options', sessionId => {
+          const directory = ctx.modelDirectories.directoryFor(sessionId);
+          return {
+            t,
+            directory,
             form: ctx.configForms.get(SETTINGS_ENTRY),
             ownForm: ctx.configForms.get(NS),
+            select: async selection => selectOutcome(await selectInDirectory(directory, selection), t),
+          };
+        }, (props) => {
+          // Subagent sessions cannot switch models (the Host rejects them), so
+          // hide every editing affordance there — same guard agent-team uses.
+          if (props.useSession(snapshot => snapshot.subagent !== undefined)) return null;
+          return h(ModelParamsOption, props);
+        });
+
+        // Drilled pane: full parameter editor for the session's current model.
+        ctx.slots.inject('conversation.input.model.pane', sessionId => {
+          const directory = ctx.modelDirectories.directoryFor(sessionId);
+          return {
+            t,
+            directory,
+            form: ctx.configForms.get(SETTINGS_ENTRY),
+            ownForm: ctx.configForms.get(NS),
+            select: async selection => selectOutcome(await selectInDirectory(directory, selection), t),
+          };
+        }, (props) => h(ParamsPane, props));
+
+        // Per-row pencil: the same editor inline under that model row.
+        ctx.slots.inject('conversation.input.model.label', sessionId => {
+          const directory = ctx.modelDirectories.directoryFor(sessionId);
+          return {
+            t,
+            directory,
+            form: ctx.configForms.get(SETTINGS_ENTRY),
+            ownForm: ctx.configForms.get(NS),
+            select: async selection => selectOutcome(await selectInDirectory(directory, selection), t),
             resolveText: text => ctx.locale.resolveText(text),
-          }),
-        }, ModelLabel));
+          };
+        }, (props) => h(ModelLabel, props));
       },
     };
   },
