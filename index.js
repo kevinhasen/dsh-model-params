@@ -10,24 +10,56 @@
  * Disable and app shutdown keep the configuration (the entry stays listed).
  */
 import { createRequire } from 'node:module'
+import { existsSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
-// link:-installed bundles get no managed node_modules, so resolve schemastery
-// from the running DSH installation when the local resolution fails.
+/**
+ * Resolve `@deepseek-ai/schemastery`.
+ *
+ * A `link:`-installed bundle gets no managed node_modules of its own, so the
+ * local resolution can fail; fall back to the running DSH installation. The
+ * installation layout is not fixed — packaged Desktop puts the CLI package under
+ * `resources/app.asar/dsh`, while an unpacked install uses `resources/app/dsh`
+ * (and npm installs expose it differently again), so each candidate is probed
+ * for existence rather than assumed. Every anchor is a real manifest path, which
+ * is what makes Node walk that tree's node_modules ancestors.
+ */
 const localRequire = createRequire(import.meta.url)
-let z
-try {
-  const mod = localRequire('@deepseek-ai/schemastery')
-  z = mod.default ?? mod
-} catch {
-  const anchor = process.env.DSH_INSTALL_DIR !== undefined
-    ? join(process.env.DSH_INSTALL_DIR, 'package.json')
-    // Desktop layout: <app>/<exe> -> resources/app.asar/dsh (the CLI package).
-    : join(dirname(process.execPath), 'resources', 'app.asar', 'dsh', 'node_modules', '@deepseek-ai', 'dsh', 'package.json')
-  const hostRequire = createRequire(anchor)
-  const mod = hostRequire('@deepseek-ai/schemastery')
-  z = mod.default ?? mod
+
+function* anchorCandidates() {
+  if (process.env.DSH_INSTALL_DIR !== undefined) {
+    yield join(process.env.DSH_INSTALL_DIR, 'package.json')
+  }
+  const resources = join(dirname(process.execPath), 'resources')
+  yield join(resources, 'app.asar', 'dsh', 'node_modules', '@deepseek-ai', 'dsh', 'package.json')
+  yield join(resources, 'app.asar', 'dsh', 'package.json')
+  yield join(resources, 'app', 'dsh', 'node_modules', '@deepseek-ai', 'dsh', 'package.json')
+  yield join(resources, 'app', 'dsh', 'package.json')
 }
+
+function resolveSchemastery() {
+  const attempts = []
+  try {
+    return localRequire('@deepseek-ai/schemastery')
+  } catch (error) {
+    attempts.push(error)
+  }
+  for (const anchor of anchorCandidates()) {
+    if (!existsSync(anchor)) continue
+    try {
+      return createRequire(anchor)('@deepseek-ai/schemastery')
+    } catch (error) {
+      attempts.push(error)
+    }
+  }
+  throw new Error(
+    'dsh-model-params: cannot resolve @deepseek-ai/schemastery from the plugin or the running DSH installation ('
+    + attempts.map(e => String((e && e.message) || e)).join(' | ') + ')',
+  )
+}
+
+const schemastery = resolveSchemastery()
+const z = schemastery.default ?? schemastery
 
 export const Config = z.object({
   /** provider/model -> JSON {entryPresent, orig, wrote} over contextWindow/reasoningEfforts/compat; written by the Client half. */
